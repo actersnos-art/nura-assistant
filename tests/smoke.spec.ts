@@ -78,3 +78,32 @@ test("loading progress and Stop cancel a pending GPU probe",async({page})=>{
  await page.locator(".model-progress").getByRole("button",{name:"Остановить",exact:true}).click();
  await expect(page.locator(".message.assistant .markdown").last()).toContainText("Остановлено");
 });
+
+
+test("self-fact extraction survives reload and is visible in /memory",async({page})=>{
+ await page.addInitScript(()=>Object.defineProperty(navigator,"gpu",{value:undefined,configurable:true}));
+ await page.goto("/");
+ await page.getByLabel("Спросите что-нибудь…").fill("Я изучаю TypeScript.");
+ await page.getByRole("button",{name:"Отправить",exact:true}).click();
+ await expect(page.locator(".message.assistant .message-meta")).toBeVisible();
+ await page.reload();await page.getByRole("button",{name:"Терминал",exact:true}).click();
+ const command=page.getByLabel("Terminal command");await command.fill("/memory");await command.press("Enter");
+ await expect(page.getByRole("log")).toContainText("Я изучаю TypeScript");
+ await page.getByRole("button",{name:/^Память/}).click();
+ await expect(page.getByRole("dialog")).toContainText("сохраняются автоматически");
+ await expect(page.locator(".facts")).toContainText("Я изучаю TypeScript");
+});
+
+test("long chats have a persistent compact history in /memory",async({page})=>{
+ await page.addInitScript(()=>{
+  const messages=Array.from({length:16},(_,i)=>({id:String(i),role:i%2?"assistant":"user",content:"Старая задача "+i}));
+  localStorage.setItem("nura-memory-v2",JSON.stringify({version:2,facts:[],training:[],conversations:[{id:"long",title:"Длинный диалог",updated:1,messages}]}));
+ });
+ await page.goto("/");await page.getByLabel("Спросите что-нибудь…").fill("1+1");
+ await page.getByRole("button",{name:"Отправить",exact:true}).click();
+ await expect(page.locator(".message.assistant .markdown").last()).toHaveText("2");
+ await page.getByRole("button",{name:"Терминал",exact:true}).click();
+ const command=page.getByLabel("Terminal command");await command.fill("/memory");await command.press("Enter");
+ await expect(page.getByRole("log")).toContainText("Краткая история");
+ await expect(page.getByRole("log")).toContainText("Старая задача 0");
+});

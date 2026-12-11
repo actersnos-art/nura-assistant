@@ -1,3 +1,5 @@
+import {safeFact} from "@/lib/memory/facts";
+import {ruleGuide} from "./guides";
 import type {Language,Mode} from "@/lib/types";
 import {runTool} from "@/lib/tools";
 const phrases = [
@@ -17,7 +19,7 @@ function ruleReply(input:string,lang:Language,mode:Mode,facts:string[]) {
   const phrase=m&&phrases.find(row=>row.includes(m[2].toLocaleLowerCase().replace(/[!?.]+$/,"").trim()));
   return {answer:phrase&&m?phrase[["ru","az","en"].indexOf(m[1].toLowerCase())]:t.translation,summary:t.plan};
  }
- if(/^(запомни|remember|yadda sax)\s*:/iu.test(input)||/^(меня зовут|my name is|mənim adım)\s+/iu.test(input))return {answer:t.saved,summary:t.plan};
+ if(extractFact(input))return {answer:t.saved,summary:t.plan};
  if(/помнишь|мо[её] имя|remember|my name|xatırlayırsan|yaddaş|adım nə/iu.test(input))return {answer:facts.length?`${t.memory}\n${facts.map(f=>`- ${f}`).join("\n")}`:t.empty,summary:t.plan};
  const topic=input.trim().toLocaleLowerCase().replace(/[?!.]+$/,"").replace(/^(что такое|what is|nədir)\s+/iu,"");
  const reference:Record<string,Record<Language,string>>={
@@ -26,6 +28,7 @@ function ruleReply(input:string,lang:Language,mode:Mode,facts:string[]) {
   webgpu:{ru:"WebGPU — браузерный API для вычислений на GPU. WebLLM использует его для локального инференса. Нужны поддерживаемый браузер/GPU, HTTPS или localhost, память и первая загрузка весов. Это не обучение модели.",az:"WebGPU brauzerdə GPU hesablamaları üçündür. WebLLM onu yerli inferens üçün istifadə edir. Uyğun brauzer/GPU, HTTPS və ya localhost, yaddaş və ilk model yükləməsi lazımdır.",en:"WebGPU provides GPU computation in the browser. WebLLM uses it for local inference. It needs a supported browser/GPU, HTTPS or localhost, available memory and an initial model download. It does not train the model."},
  };
  if(reference[topic])return {answer:reference[topic][lang],summary:t.plan};
+ const guide=ruleGuide(input,lang);if(guide)return {answer:guide,summary:t.plan};
  if(mode==="create")return {answer:t.code+'\n\n```python\ndef greet(language="ru"):\n    return {"ru": "Привет!", "az": "Salam!", "en": "Hello!"}.get(language, "Hello!")\n\nprint(greet("az"))\n```',summary:t.plan};
  if(/^(привет|здравствуйте|hello|hi|salam)[!.?\s]*$/iu.test(input))return {answer:t.hello,summary:t.plan};
  return {answer:t.unknown,summary:t.plan};
@@ -38,7 +41,7 @@ export function fallback(input:string,lang:Language,mode:Mode,facts:string[]){
 
 export function extractFact(input:string):string|null {
  const m=input.match(/^(?:запомни|remember|yadda sax)\s*:\s*(.+)$/iu);
- if(m)return m[1].slice(0,500).trim()||null;
+ if(m)return safeFact(m[1])?m[1].slice(0,500).trim():null;
  if(/^(меня зовут|my name is|mənim adım)\s+.{1,100}$/iu.test(input))return input.trim();
  return null;
 }

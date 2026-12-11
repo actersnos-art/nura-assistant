@@ -6,6 +6,8 @@ import {ui} from "@/lib/lang/ui";
 import {detectLanguage} from "@/lib/lang";
 import {Predictor} from "@/lib/predict";
 import {CloudMemory,emptyStore,LocalMemory,storeSchema} from "@/lib/memory";
+import {extractFacts,mergeFacts} from "@/lib/memory/facts";
+import {conversationContext,boundedHistory,summaryContext} from "@/lib/llm/context";
 import {extractFact,fallback} from "@/lib/llm/fallback";
 import {parseSSE} from "@/lib/llm/providers";
 import Markdown from "./Markdown";
@@ -53,14 +55,16 @@ export default function Assistant(){
   const content=(override??text).trim();if(!content||busy||preparing||!loaded)return;
   const chosen=selectedMode??mode;if(selectedMode)setMode(selectedMode);
   const id=active||uid(),answerId=uid(),now=Date.now(),lang=responseLang==="auto"?detectLanguage(content,language):responseLang;
-  const extracted=extractFact(content),facts=extracted?[...new Set([...store.facts,extracted])].slice(-100):store.facts;
+  const extracted=extractFact(content),facts=mergeFacts(store.facts,extractFacts(content));
   const previous=current?.messages||[];
+  const context=conversationContext(previous,current?.contextSummary,current?.summaryThrough);
   const user:Message={id:uid(),role:"user",content},answer:Message={id:answerId,role:"assistant",content:""};
-  const conv:Conversation={id,title:current?.title||content.slice(0,65),messages:[...previous,user,answer].slice(-500),updated:now};
+  const conv:Conversation={summaryThrough:context.summaryThrough,contextSummary:context.summary,id,title:current?.title||content.slice(0,65),messages:[...previous,user,answer].slice(-500),updated:now};
   setStore(s=>({...s,facts,training:[...s.training,content.slice(0,4000)].slice(-400),conversations:[conv,...s.conversations.filter(c=>c.id!==id)].slice(0,100)}));setActive(id);setText("");setBusy(true);setStatus(t.working);setNotice("");setSidebar(false);
   const controller=new AbortController();abort.current=controller;const deadline=setTimeout(()=>controller.abort(),300000);
   const update=(fn:(m:Message)=>Message)=>setStore(s=>({...s,conversations:s.conversations.map(c=>c.id===id?{...c,messages:c.messages.map(m=>m.id===answerId?fn(m):m)}:c)}));
   const handle=(event:StreamEvent)=>{
+   if(event.type==="reset")update(m=>({...m,content:"",summary:undefined,meta:undefined}));
    if(event.type==="delta")update(m=>({...m,content:m.content+(event.text||"")}));
    if(event.type==="summary")update(m=>({...m,summary:(m.summary||"")+(event.text||"")}));
    if(event.type==="warning"&&event.text!=="offline-auth")setNotice(t.error+" "+t.offline);
@@ -77,7 +81,7 @@ export default function Assistant(){
    if(runTool(content)||extracted||/помнишь|what do you remember|nə xatırlayırsan/iu.test(content)){rules();}
    else await chooseSource(source,controller.signal,async()=>{
     if(!navigator.onLine)throw Error("offline");
-    const response=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json","x-access-token":token},signal:controller.signal,body:JSON.stringify({handoff:true,message:content,mode:chosen,language:responseLang,uiLanguage:language,facts,history:previous.slice(-12).map(m=>({role:m.role,content:m.content.slice(0,16000)}))})});
+    const response=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json","x-access-token":token},signal:controller.signal,body:JSON.stringify({handoff:true,message:content,mode:chosen,language:responseLang,uiLanguage:language,facts,contextSummary:context.summary,history:boundedHistory(previous)})});
     if(!response.ok||!response.body)throw Error("request");
     const events:StreamEvent[]=[];
     for await(const data of parseSSE(response.body)){const event:StreamEvent=JSON.parse(data);events.push(event);if(event.type!=="done"||!event.provider?.startsWith("offline"))handle(event);}
@@ -85,7 +89,7 @@ export default function Assistant(){
    },async()=>{
     reset();setStatus(sourceText.loading);
     // Keep a compact context for the browser model's 4096-token window.
-    const messages=[{role:"system" as const,content:systemPrompt(lang,chosen,facts.slice(-4))},...previous.slice(-2).map(m=>({role:m.role,content:m.content.slice(0,250)})),{role:"user" as const,content:content.slice(0,1600)}];
+    const messages=[{role:"system" as const,content:systemPrompt(lang,chosen,facts.slice(-4))},...(context.summary?[{role:"system" as const,content:summaryContext(context.summary.slice(-500))}]:[]),...previous.slice(-2).map(m=>({role:m.role,content:m.content.slice(0,250)})),{role:"user" as const,content:content.slice(0,1600)}];
     let size=0;
     try{
      for await(const delta of browserReply(messages,setModelProgress,controller.signal)){size+=delta.length;handle({type:"delta",text:delta});setStatus(t.working);}
@@ -127,7 +131,7 @@ export default function Assistant(){
   <main className="workspace" inert={narrow&&sidebar}>
    <header className="topbar"><div className="header-left"><button className="icon-btn mobile-menu" aria-label={t.menu} aria-expanded={sidebar} aria-controls="conversation-sidebar" onClick={()=>setSidebar(true)}><Menu size={20}/></button><span className="workspace-name">Nura <ChevronDown size={14}/></span><span className="top-divider"/><span className="muted top-mode">{t[mode]}</span></div><div className="header-right"><span className="status-badge"><Zap size={13}/>{provider&&provider!=="offline"?provider:limitedLabel[language]}</span><select className="ui-language" aria-label={t.interface} value={language} onChange={e=>setLanguage(e.target.value as Language)}><option value="ru">RU</option><option value="az">AZ</option><option value="en">EN</option></select><button className="icon-btn" aria-label={t.theme} onClick={()=>setDark(!dark)}>{dark?<Sun size={17}/>:<Moon size={17}/>}</button></div></header>
    <div className="source-strip"><span>{sourceText.label}: <strong>{sourceText[source]}</strong></span><button className="btn" aria-pressed={terminal} onClick={()=>setTerminal(!terminal)}>{sourceText.terminal}</button></div>
-   {terminal&&<Terminal language={language} mode={mode} source={source} model={lastModel} facts={store.facts} disabled={busy||preparing} onMode={setMode} onSource={setSource} onLang={setLanguage} onExport={exportData}/>}
+   {terminal&&<Terminal language={language} mode={mode} source={source} model={lastModel} facts={store.facts} summary={current?.contextSummary} disabled={busy||preparing} onMode={setMode} onSource={setSource} onLang={setLanguage} onExport={exportData}/>}
    <div className={`conversation-area ${current?.messages.length?"has-messages":""}`}>
     {!current?.messages.length?<section className="welcome">
      <div className="eyebrow"><span className="tiny-star">✦</span> NURA INTELLIGENCE <span className="eyebrow-version">V2</span></div>
@@ -151,7 +155,7 @@ export default function Assistant(){
    </footer>
   </main>
   {dialog&&<div className="modal-backdrop" onClick={()=>setDialog(null)}><div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="modal-title" className="modal" onClick={e=>e.stopPropagation()}><div className="modal-header"><h2 id="modal-title">{dialog==="memory"?t.memory:t.settings}</h2><button className="icon-btn" aria-label={t.close} onClick={()=>setDialog(null)}><X size={20}/></button></div>
-   {dialog==="memory"?<><p className="muted">{t.localNote}</p><h3>{t.facts} <span className="muted">{store.facts.length}/100</span></h3><div className="fact-add"><input aria-label={t.factPlaceholder} placeholder={t.factPlaceholder} value={fact} maxLength={500} onChange={e=>setFact(e.target.value)}/><button className="btn primary" disabled={!fact.trim()||store.facts.length>=100||busy} onClick={()=>{setStore(s=>({...s,facts:[...new Set([...s.facts,fact.trim()])].slice(-100)}));setFact("");setNotice(t.factSaved);}}>{t.add}</button></div><ul className="facts">{store.facts.length?store.facts.map((f,i)=><li key={i}>{f}<button className="icon-btn" disabled={busy} aria-label={t.remove} onClick={()=>setStore(s=>({...s,facts:s.facts.filter((_,idx)=>idx!==i)}))}><Trash2 size={14}/></button></li>):<p className="muted">{t.noFacts}</p>}</ul><div className="modal-actions"><button className="btn" onClick={exportData}><Download size={15}/>{t.export}</button><button className="btn" disabled={busy} onClick={()=>importInput.current?.click()}><Upload size={15}/>{t.import}</button></div><input type="file" accept=".json,application/json" ref={importInput} hidden onChange={e=>{void importData(e.target.files?.[0]);e.target.value="";}}/><button className="btn danger" disabled={busy} onClick={()=>{if(confirm(t.confirm)){setStore(emptyStore());setActive("");setNotice(t.saved);}}}>{t.clear}</button></>:<>
+   {dialog==="memory"?<><p className="muted">{t.localNote}</p><p className="muted">{language==="ru"?"Явные факты о себе сохраняются автоматически: имя, город, учёба, работа, предпочтения. До 100 фактов; исправления имени и города заменяют старые. Можно удалить любой факт. /memory также показывает краткую историю текущего диалога.":language==="az"?"Ad, şəhər, təhsil, iş və seçimlər avtomatik saxlanılır. 100 fakta qədər; ad və şəhər düzəlişləri köhnəni əvəz edir. Faktları silə bilərsiniz. /memory söhbətin qısa tarixçəsini də göstərir.":"Explicit self-facts (name, city, study, work, preferences) are saved automatically, up to 100. Name/city corrections replace old values. Delete any fact here. /memory also shows a short history of this conversation."}</p><h3>{t.facts} <span className="muted">{store.facts.length}/100</span></h3><div className="fact-add"><input aria-label={t.factPlaceholder} placeholder={t.factPlaceholder} value={fact} maxLength={500} onChange={e=>setFact(e.target.value)}/><button className="btn primary" disabled={!fact.trim()||store.facts.length>=100||busy} onClick={()=>{setStore(s=>({...s,facts:mergeFacts(s.facts,[fact.trim()])}));setFact("");setNotice(t.factSaved);}}>{t.add}</button></div><ul className="facts">{store.facts.length?store.facts.map((f,i)=><li key={i}>{f}<button className="icon-btn" disabled={busy} aria-label={t.remove} onClick={()=>setStore(s=>({...s,facts:s.facts.filter((_,idx)=>idx!==i)}))}><Trash2 size={14}/></button></li>):<p className="muted">{t.noFacts}</p>}</ul><div className="modal-actions"><button className="btn" onClick={exportData}><Download size={15}/>{t.export}</button><button className="btn" disabled={busy} onClick={()=>importInput.current?.click()}><Upload size={15}/>{t.import}</button></div><input type="file" accept=".json,application/json" ref={importInput} hidden onChange={e=>{void importData(e.target.files?.[0]);e.target.value="";}}/><button className="btn danger" disabled={busy} onClick={()=>{if(confirm(t.confirm)){setStore(emptyStore());setActive("");setNotice(t.saved);}}}>{t.clear}</button></>:<>
     <label className="field-label" htmlFor="model-source">{sourceText.label}</label><select id="model-source" disabled={busy||preparing} value={source} onChange={e=>setSource(e.target.value as Source)}><option value="auto">{sourceText.auto}</option><option value="server">{sourceText.server}</option><option value="browser">{sourceText.browser}</option></select>
     <p className="muted">{sourceText.note}</p><p className="muted">{BROWSER_MODEL} · {cacheState||sourceText.empty}</p>
     {modelProgress&&<div className="model-progress" role="status"><strong>{sourceText.loading} · {Math.round(modelProgress.progress*100)}%</strong><progress aria-label={sourceText.loading} max={1} value={modelProgress.progress}/><small>{modelProgress.text}</small><button className="btn" onClick={()=>{abort.current?.abort();modelAbort.current?.abort();}}>{t.stop}</button></div>}

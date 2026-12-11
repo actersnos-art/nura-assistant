@@ -15,7 +15,7 @@ describe("chat API",()=>{
   vi.stubEnv("OPENAI_API_KEY","fixture");vi.stubEnv("APP_ACCESS_TOKEN","test-password");vi.stubEnv("LLM_PROVIDER","openai");
   const mock=vi.fn().mockImplementation(async()=>new Response('data: {"choices":[{"delta":{"content":"Fixture answer","reasoning_content":"PRIVATE"}}]}\n\ndata: [DONE]\n\n',{headers:{"Content-Type":"text/event-stream"}}));vi.stubGlobal("fetch",mock);
   const body=await (await POST(request({message:"Help plan a study day",mode:"logic"},"test-password"))).text();
-  expect(mock).toHaveBeenCalledTimes(2);expect(body).toContain('"type":"summary"');expect(body).toContain("Fixture answer");expect(body).not.toContain("PRIVATE");expect(body).toContain('"provider":"openai"');
+  expect(mock).toHaveBeenCalledTimes(1);expect(body).not.toContain('"type":"summary"');expect(body).toContain("Fixture answer");expect(body).not.toContain("PRIVATE");expect(body).toContain('"provider":"openai"');
  });
  it("falls back when provider fails",async()=>{
   vi.stubEnv("OPENAI_API_KEY","fixture");vi.stubEnv("APP_ACCESS_TOKEN","test-password");vi.stubEnv("LLM_PROVIDER","openai");vi.stubGlobal("fetch",vi.fn().mockRejectedValue(Error("unavailable")));

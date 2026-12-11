@@ -1,7 +1,7 @@
 import {z} from "zod";
 import type {Store} from "@/lib/types";
 const message=z.object({id:z.string().max(100),role:z.enum(["user","assistant"]),content:z.string().max(50000),summary:z.string().max(12000).optional(),meta:z.string().max(300).optional()});
-export const storeSchema=z.object({version:z.literal(2),conversations:z.array(z.object({id:z.string().max(100),title:z.string().max(150),updated:z.number(),messages:z.array(message).max(500)})).max(100),facts:z.array(z.string().max(500)).max(100),training:z.array(z.string().max(4000)).max(400)});
+export const storeSchema=z.object({version:z.literal(2),conversations:z.array(z.object({id:z.string().max(100),title:z.string().max(150),updated:z.number(),contextSummary:z.string().max(2400).optional(),summaryThrough:z.string().max(100).optional(),messages:z.array(message).max(500)})).max(100),facts:z.array(z.string().max(500)).max(100),training:z.array(z.string().max(4000)).max(400)});
 export const emptyStore=():Store=>({version:2,conversations:[],facts:[],training:[]});
 export interface MemoryAdapter {load():Promise<Store|null>;save(data:Store):Promise<void>;}
 export class LocalMemory implements MemoryAdapter {

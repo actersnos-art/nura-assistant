@@ -3,7 +3,7 @@ import {useState} from "react";
 import {parseCommand,terminalCalc,terminalHelp} from "@/lib/terminal";
 import type {Language,Mode} from "@/lib/types";
 import type {Source} from "@/lib/llm/source";
-interface Props {language:Language;mode:Mode;source:Source;model:string;facts:string[];disabled:boolean;onMode:(m:Mode)=>void;onSource:(s:Source)=>void;onLang:(l:Language)=>void;onExport:()=>void;}
+interface Props {language:Language;mode:Mode;source:Source;model:string;facts:string[];summary?:string;disabled:boolean;onMode:(m:Mode)=>void;onSource:(s:Source)=>void;onLang:(l:Language)=>void;onExport:()=>void;}
 export default function Terminal(p:Props){
  const [line,setLine]=useState(""),[lines,setLines]=useState<string[]>([terminalHelp]);
  function run(){
@@ -15,7 +15,7 @@ export default function Terminal(p:Props){
    case "/source":if(["auto","server","browser"].includes(args)){p.onSource(args as Source);result=args;}else result=p.source;break;
    case "/lang":if(["ru","az","en"].includes(args)){p.onLang(args as Language);result=args;}else result=p.language;break;
    case "/model":result=p.model;break;
-   case "/memory":result=p.facts.join("\n")||"∅";break;
+   case "/memory":result=[p.facts.join("\n")||"∅",p.summary?`[${p.language==="ru"?"Краткая история (сокращена)":p.language==="az"?"Qısa tarixçə":"Short history (lossy)"}]\n${p.summary}`:""].filter(Boolean).join("\n\n");break;
    case "/export":p.onExport();result="JSON";break;
    case "/clear":setLines([]);setLine("");return;
    case "/calc":result=terminalCalc(args);break;
