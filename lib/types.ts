@@ -1,0 +1,6 @@
+export type Language = "ru" | "az" | "en";
+export type Mode = "chat" | "logic" | "create" | "translate";
+export interface Message { id:string; role:"user"|"assistant"; content:string; summary?:string; meta?:string; }
+export interface Conversation { id:string; title:string; messages:Message[]; updated:number; }
+export interface Store { version:2; conversations:Conversation[]; facts:string[]; training:string[]; }
+export type StreamEvent = {type:"stage"|"summary"|"delta"|"warning"|"done"; text?:string; provider?:string; model?:string; latencyMs?:number; tokens?:number; estimated?:boolean};
