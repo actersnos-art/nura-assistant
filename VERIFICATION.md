@@ -1,3 +1,49 @@
+# Проверка браузерной модели и терминала
+
+Обновление от 11 декабря 2026, база `d6cfb3830b5783c6b34eeb02d1001000d48aa173`.
+Рабочая ветка `feat/browser-model-terminal`. В Vercel ничего не менялось; реальные ключи не использовались.
+
+| Проверка | До | После |
+|---|---|---|
+| `npm test` | 46/46 | 65/65, 3 файла |
+| `npm run lint` | успешно | успешно, без предупреждений |
+| `npm run typecheck` | — | успешно |
+| `npm run build` | — | успешно, Next 15.5.29 |
+| `npm run test:e2e` | — | 4/4 Playwright |
+| `git diff --check` | — | успешно |
+
+Установка: `npm ci`, добавление WebLLM: `npm install @mlc-ai/web-llm`.
+Chromium: `npx playwright install --with-deps chromium`.
+
+Проверены fixtures: auto/server/browser, ошибка сервера/браузера, запрет сетевого
+серверного вызова в browser source, progress/worker reuse, прерывание загрузки,
+контракты OpenRouter/Gemini/OpenAI, Groq routing, ограничение контекста фактов,
+статические справки режима правил и безопасный калькулятор терминала.
+E2E: память/история, языки и тема, mobile navigation, fallback без WebGPU,
+slash-команды, сохранение источника, Stop при зависшем GPU probe.
+
+Отдельный UI walkthrough на next dev: 1440/768/390 px, обе темы,
+горизонтального overflow и pageerror нет. До/после и скриншоты настроек,
+ограниченного browser source и терминала сохранены отдельно от репозитория.
+`loading-fixture.png` показывает только симуляцию зависшего GPU probe, не скачивание весов.
+CSS-controls централизованы в globals.css; inline styles/Tailwind arbitrary values отсутствуют.
+Сырые controls — существующий kit плюс Terminal с теми же классами.
+
+## Не проверено
+
+Реальная генерация WebLLM и повторный запуск модели без сети не проверены:
+headless Chromium без подходящего WebGPU. Проверен честный fallback;
+жизненный цикл модели/стриминг/кэш проверены fixtures, а не реальным GPU.
+Реальные облачные вызовы/качество ru/az/en, Vercel и Upstash требуют среды владельца.
+Qwen 1.5B не равна большой облачной модели; первый download около 1 ГБ,
+браузер может вытеснить кэш. Терминал — slash-команды и /calc, не JS/shell.
+`npm audit` показывает 3 advisory в dev-зависимостях Vitest/tinypool;
+в этой задаче обновление тестового стека не выполнялось.
+
+---
+
+Ниже — архив проверки предыдущей версии (не результаты этого изменения).
+
 # Проверка сборки v2
 
 Проверено 11 декабря 2026 на изолированной Linux-машине, Node 22, Chromium.

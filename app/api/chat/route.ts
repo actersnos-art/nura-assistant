@@ -8,7 +8,7 @@ import {authorized,limitedJSON,sameOrigin} from "@/lib/server";
 import type {StreamEvent,Language} from "@/lib/types";
 export const runtime="nodejs";
 export const maxDuration=60;
-const schema=z.object({message:z.string().trim().min(1).max(8000),language:z.enum(["auto","ru","az","en"]).default("auto"),uiLanguage:z.enum(["ru","az","en"]).default("ru"),mode:z.enum(["chat","logic","create","translate"]).default("chat"),facts:z.array(z.string().max(500)).max(100).default([]),history:z.array(z.object({role:z.enum(["user","assistant"]),content:z.string().max(16000)})).max(20).default([])});
+const schema=z.object({handoff:z.boolean().default(false),message:z.string().trim().min(1).max(8000),language:z.enum(["auto","ru","az","en"]).default("auto"),uiLanguage:z.enum(["ru","az","en"]).default("ru"),mode:z.enum(["chat","logic","create","translate"]).default("chat"),facts:z.array(z.string().max(500)).max(100).default([]),history:z.array(z.object({role:z.enum(["user","assistant"]),content:z.string().max(16000)})).max(20).default([])});
 export async function POST(request:Request){
  if(!sameOrigin(request))return new Response("Forbidden",{status:403});
  let parsed;
@@ -25,7 +25,8 @@ export async function POST(request:Request){
   try{
    emit({type:"stage",text:input.mode==="logic"?"summary":"answer"});
    const tool=runTool(input.message),local=fallback(input.message,lang,input.mode,input.facts);
-   let provider=null;try{provider=allowed?configuredProvider():null;}catch{emit({type:"warning",text:"provider-failed"});}
+   let provider=null;try{provider=allowed?configuredProvider(process.env,input.mode):null;}catch{emit({type:"warning",text:"provider-failed"});}
+   if(!tool&&!provider&&input.handoff){emit({type:"done",provider:"offline",model:"rules + tools"});return;}
    if(tool||!provider){
     if(!allowed)emit({type:"warning",text:"offline-auth"});
     if(input.mode==="logic")emit({type:"summary",text:local.summary});
@@ -44,6 +45,7 @@ export async function POST(request:Request){
      emit({type:"stage",text:"answer"});
      for await(const delta of provider.stream(messages,abort.signal)){count+=delta.length;emit({type:"delta",text:delta});if(count>24000)break;}
     }catch{
+     if(!request.signal.aborted&&input.handoff){emit({type:"warning",text:"provider-failed"});emit({type:"done",provider:"offline",model:"rules + tools"});return;}
      if(!request.signal.aborted){emit({type:"warning",text:"provider-failed"});emit({type:"delta",text:"\n\n---\n\n"+local.answer});providerName="offline (provider error)";model="rules + tools";}
     }
    }

@@ -1,5 +1,5 @@
 // Never cache API responses or RSC payloads. Cache shell dependencies on install.
-const CACHE="nura-shell-v2";
+const CACHE="nura-shell-v3";
 self.addEventListener("install",event=>{
  self.skipWaiting();
  event.waitUntil((async()=>{
@@ -12,7 +12,7 @@ self.addEventListener("install",event=>{
  })());
 });
 self.addEventListener("activate",event=>{
- event.waitUntil((async()=>{for(const key of await caches.keys())if(key!==CACHE)await caches.delete(key);await self.clients.claim();})());
+ event.waitUntil((async()=>{for(const key of await caches.keys())if(key.startsWith("nura-shell-")&&key!==CACHE)await caches.delete(key);await self.clients.claim();})());
 });
 self.addEventListener("fetch",event=>{
  const url=new URL(event.request.url);

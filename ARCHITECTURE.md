@@ -84,3 +84,16 @@ fallback/память, провайдеры/SSE и API safety. Playwright: по�
 CI запускает unit tests, lint, typecheck, build на Node 22.
 Реальные платные API и настоящий Upstash требуют ключей владельца; проверялись
 контрактные fixtures, не качество удалённой модели и не production latency.
+
+
+## Браузерная LLM и терминал
+
+`lib/llm/browser.ts` динамически загружает WebLLM, отдельный module Worker держит
+GPU-инференс вне UI. Stop завершает worker при загрузке, interruptGenerate при генерации.
+`chooseSource` задаёт цепочку auto/server/browser; API `handoff:true` сигнализирует
+отсутствие/сбой сервера без правила-ответа. При переходе к другой модели частичный
+ответ очищается. Legacy API-клиенты сохраняют серверный fallback.
+WebLLM хранит свои model caches отдельно; service worker удаляет только `nura-shell-*`.
+Стриминг облака сохраняется, приватные мысли провайдера игнорируются.
+Терминал выполняет только allowlist slash-команд и существующий безопасный калькулятор.
+Ни JS-eval, ни серверного shell нет. Это не дообучение весов.

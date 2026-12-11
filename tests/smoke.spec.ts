@@ -38,3 +38,43 @@ test("predictive input and mobile navigation",async({page})=>{
  await expect(page.getByRole("dialog")).toBeVisible();
  await page.keyboard.press("Escape");
 });
+
+test("browser source, honest no-WebGPU fallback, settings cache and terminal commands",async({page})=>{
+ await page.addInitScript(()=>Object.defineProperty(navigator,"gpu",{value:undefined,configurable:true}));
+ await page.goto("/");
+ await page.getByRole("button",{name:"Настройки",exact:true}).click();
+ await page.getByLabel("Источник",{exact:true}).selectOption("browser");
+ await expect(page.getByRole("dialog")).toContainText("Qwen2.5-1.5B");
+ await page.keyboard.press("Escape");
+ let serverCalls=0;page.on("request",r=>{if(r.url().endsWith("/api/chat"))serverCalls++;});
+ await page.getByLabel("Спросите что-нибудь…").fill("Объясни устройство компьютера");
+ await page.getByRole("button",{name:"Отправить",exact:true}).click();
+ await expect(page.locator(".message.assistant .markdown").last()).toContainText("Без модели: ограниченный режим");
+ await expect(page.getByRole("status")).toContainText("WebLLM недоступен");
+ expect(serverCalls).toBe(0);
+ await page.getByRole("button",{name:"Терминал",exact:true}).click();
+ const command=page.getByLabel("Terminal command");
+ await command.fill("/calc 0.1+0.2");await command.press("Enter");
+ await expect(page.getByRole("log")).toContainText("0.3");
+ await command.fill("/mode logic");await command.press("Enter");
+ await expect(page.getByRole("button",{name:"Логика",exact:true})).toHaveAttribute("aria-pressed","true");
+ await command.fill("/source server");await command.press("Enter");
+ await expect(page.locator(".source-strip")).toContainText("Сервер");
+ await command.fill("/lang en");await command.press("Enter");
+ await expect(page.getByRole("button",{name:"New conversation"})).toBeVisible();
+ await command.fill("/clear");await command.press("Enter");
+ await expect(page.getByRole("log")).toBeEmpty();
+ await page.reload();await expect(page.locator(".source-strip")).toContainText("Server");
+});
+
+test("loading progress and Stop cancel a pending GPU probe",async({page})=>{
+ await page.addInitScript(()=>Object.defineProperty(navigator,"gpu",{value:{requestAdapter:()=>new Promise(()=>{})},configurable:true}));
+ await page.goto("/");await page.getByRole("button",{name:"Настройки",exact:true}).click();
+ await page.getByLabel("Источник",{exact:true}).selectOption("browser");
+ await page.keyboard.press("Escape");
+ await page.getByLabel("Спросите что-нибудь…").fill("Объясни нейросети");
+ await page.getByRole("button",{name:"Отправить",exact:true}).click();
+ await expect(page.getByRole("progressbar",{name:"Загрузка модели"})).toBeVisible();
+ await page.locator(".model-progress").getByRole("button",{name:"Остановить",exact:true}).click();
+ await expect(page.locator(".message.assistant .markdown").last()).toContainText("Остановлено");
+});

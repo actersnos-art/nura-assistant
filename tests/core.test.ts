@@ -26,7 +26,7 @@ describe("offline",()=>{
  it.each(["ru","az","en"] as const)("honest fallback %s",l=>expect(fallback("???",l,"chat",[]).answer).toContain(l==="ru"?"без нейросети":l==="az"?"neyroşəbəkəsiz":"without a neural"));
  it("tools work in every mode",()=>expect(fallback("0.1+0.2","ru","logic",[]).answer).toBe("0.3"));
  it("recalls facts",()=>expect(fallback("что ты помнишь","ru","chat",["Я Лейла"]).answer).toContain("Я Лейла"));
- it("translates a seed phrase",()=>expect(fallback("az: доброе утро","ru","translate",[]).answer).toBe("sabahınız xeyir"));
+ it("translates a seed phrase",()=>expect(fallback("az: доброе утро","ru","translate",[]).answer).toContain("sabahınız xeyir"));
  it("extracts explicit facts only",()=>{expect(extractFact("Запомни: я учу Python")).toBe("я учу Python");expect(extractFact("my name is Leyla")).toBe("my name is Leyla");expect(extractFact("hello")).toBeNull();});
 });
 describe("memory and providers",()=>{

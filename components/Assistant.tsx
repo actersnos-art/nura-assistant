@@ -9,17 +9,28 @@ import {CloudMemory,emptyStore,LocalMemory,storeSchema} from "@/lib/memory";
 import {extractFact,fallback} from "@/lib/llm/fallback";
 import {parseSSE} from "@/lib/llm/providers";
 import Markdown from "./Markdown";
+import Terminal from "./Terminal";
+import {chooseSource,type Source} from "@/lib/llm/source";
+import {systemPrompt} from "@/lib/llm/prompts";
+import {limitedLabel} from "@/lib/llm/fallback";
+import {runTool} from "@/lib/tools";
+import {BROWSER_MODEL,browserReply,browserCached,clearBrowserModel,loadBrowserModel,type ModelProgress} from "@/lib/llm/browser";
 const uid=()=>crypto.randomUUID();
 const memory=new LocalMemory();
 export default function Assistant(){
  const [language,setLanguage]=useState<Language>("ru"),[responseLang,setResponseLang]=useState<Language|"auto">("auto"),[mode,setMode]=useState<Mode>("chat"),[store,setStore]=useState<Store>(emptyStore),[active,setActive]=useState(""),[text,setText]=useState(""),[query,setQuery]=useState(""),[busy,setBusy]=useState(false),[dark,setDark]=useState(false),[sidebar,setSidebar]=useState(false),[narrow,setNarrow]=useState(false),[dialog,setDialog]=useState<"memory"|"settings"|null>(null),[fact,setFact]=useState(""),[token,setToken]=useState(""),[notice,setNotice]=useState(""),[loaded,setLoaded]=useState(false),[status,setStatus]=useState(""),[provider,setProvider]=useState("");
+ const [source,setSource]=useState<Source>("auto"),[modelProgress,setModelProgress]=useState<ModelProgress|null>(null),[cacheState,setCacheState]=useState(""),[lastModel,setLastModel]=useState("rules + tools"),[terminal,setTerminal]=useState(false),[preparing,setPreparing]=useState(false);
+ const modelAbort=useRef<AbortController|null>(null);
+ const sourceText={ru:{label:"Источник",auto:"Авто",server:"Сервер",browser:"Браузер",load:"Загрузить модель",clear:"Удалить кэш модели",note:"WebGPU · Qwen 1.5B · первая загрузка около 1 ГБ, затем кэш. Авто: сервер → браузер → правила. На слабом GPU модель может не запуститься.",loading:"Загрузка модели",cached:"Модель в кэше",empty:"Модель ещё не загружена",unavailable:"WebLLM недоступен: нужен WebGPU, свободная память и сеть при первой загрузке.",terminal:"Терминал"},
+ az:{label:"Mənbə",auto:"Avto",server:"Server",browser:"Brauzer",load:"Modeli yüklə",clear:"Model keşini sil",note:"WebGPU · Qwen 1.5B · ilk yükləmə təxminən 1 GB, sonra keş. Avto: server → brauzer → qaydalar.",loading:"Model yüklənir",cached:"Model keşdədir",empty:"Model yüklənməyib",unavailable:"WebLLM əlçatan deyil: WebGPU, yaddaş və ilk dəfə internet lazımdır.",terminal:"Terminal"},
+ en:{label:"Source",auto:"Auto",server:"Server",browser:"Browser",load:"Load model",clear:"Delete model cache",note:"WebGPU · Qwen 1.5B · first download about 1 GB, then cached. Auto: server → browser → rules. Requires a capable GPU.",loading:"Loading model",cached:"Model cached",empty:"Model not downloaded",unavailable:"WebLLM unavailable: requires WebGPU, memory and network for the first download.",terminal:"Terminal"}}[language];
  const input=useRef<HTMLTextAreaElement>(null),importInput=useRef<HTMLInputElement>(null),bottom=useRef<HTMLDivElement>(null),abort=useRef<AbortController|null>(null),dialogRef=useRef<HTMLDivElement>(null);
  const t=ui[language],current=store.conversations.find(c=>c.id===active);
  const typingLanguage=responseLang==="auto"?detectLanguage(text,language):responseLang;
  const predictor=useMemo(()=>new Predictor(typingLanguage,store.training.filter(s=>detectLanguage(s,typingLanguage)===typingLanguage)),[typingLanguage,store.training]);
  const suggestion=useMemo(()=>predictor.suggest(text),[predictor,text]);
  useEffect(()=>{let live=true;memory.load().then(data=>{if(live&&data){setStore(data);setActive(data.conversations[0]?.id||"");}}).catch(()=>setNotice(ui.ru.storageError)).finally(()=>{if(live)setLoaded(true);});
-  try{setDark(localStorage.getItem("nura-theme")==="dark");const l=localStorage.getItem("nura-language");if(l==="ru"||l==="az"||l==="en")setLanguage(l);setToken(sessionStorage.getItem("nura-token")||"");}catch{}
+  try{setDark(localStorage.getItem("nura-theme")==="dark");const l=localStorage.getItem("nura-language");if(l==="ru"||l==="az"||l==="en")setLanguage(l);setToken(sessionStorage.getItem("nura-token")||"");const source=localStorage.getItem("nura-source");if(source==="auto"||source==="server"||source==="browser")setSource(source);}catch{}
   if("serviceWorker"in navigator&&process.env.NODE_ENV==="production")navigator.serviceWorker.register("/sw.js").catch(()=>{});
   return()=>{live=false;};
  },[]);
@@ -31,6 +42,7 @@ export default function Assistant(){
  useEffect(()=>{document.documentElement.dataset.theme=dark?"dark":"light";try{localStorage.setItem("nura-theme",dark?"dark":"light");}catch{}},[dark]);
  useEffect(()=>{document.documentElement.lang=language;try{localStorage.setItem("nura-language",language);}catch{}},[language]);
  useEffect(()=>{bottom.current?.scrollIntoView({behavior:busy?"instant":"smooth"});},[current?.messages,busy]);
+ useEffect(()=>{if(loaded)try{localStorage.setItem("nura-source",source);}catch{}},[source,loaded]);
  const newChat=useCallback(()=>{if(busy)return;setActive("");setText("");setSidebar(false);input.current?.focus();},[busy]);
  useEffect(()=>{const listener=(e:KeyboardEvent)=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="k"){e.preventDefault();newChat();}if(e.key==="Escape"){setDialog(null);setSidebar(false);}};window.addEventListener("keydown",listener);return()=>window.removeEventListener("keydown",listener);},[newChat]);
  useEffect(()=>{if(!dialog)return;const previous=document.activeElement as HTMLElement|null;dialogRef.current?.focus();const trap=(e:KeyboardEvent)=>{if(e.key!=="Tab")return;const nodes=dialogRef.current?.querySelectorAll<HTMLElement>('button,input,select,textarea,[tabindex="0"]');if(!nodes?.length)return;const first=nodes[0],last=nodes[nodes.length-1];if(e.shiftKey&&(document.activeElement===first||document.activeElement===dialogRef.current)){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}};window.addEventListener("keydown",trap);return()=>{window.removeEventListener("keydown",trap);previous?.focus();};},[dialog]);
@@ -38,7 +50,7 @@ export default function Assistant(){
   setText(value=>letterOnly?value+suggestion.letter:word?value.replace(/[\p{L}\p{N}]*$/u,word)+" ":value+suggestion.completion+" ");input.current?.focus();
  }
  async function send(override?:string,selectedMode?:Mode){
-  const content=(override??text).trim();if(!content||busy||!loaded)return;
+  const content=(override??text).trim();if(!content||busy||preparing||!loaded)return;
   const chosen=selectedMode??mode;if(selectedMode)setMode(selectedMode);
   const id=active||uid(),answerId=uid(),now=Date.now(),lang=responseLang==="auto"?detectLanguage(content,language):responseLang;
   const extracted=extractFact(content),facts=extracted?[...new Set([...store.facts,extracted])].slice(-100):store.facts;
@@ -46,24 +58,51 @@ export default function Assistant(){
   const user:Message={id:uid(),role:"user",content},answer:Message={id:answerId,role:"assistant",content:""};
   const conv:Conversation={id,title:current?.title||content.slice(0,65),messages:[...previous,user,answer].slice(-500),updated:now};
   setStore(s=>({...s,facts,training:[...s.training,content.slice(0,4000)].slice(-400),conversations:[conv,...s.conversations.filter(c=>c.id!==id)].slice(0,100)}));setActive(id);setText("");setBusy(true);setStatus(t.working);setNotice("");setSidebar(false);
-  const controller=new AbortController();abort.current=controller;
+  const controller=new AbortController();abort.current=controller;const deadline=setTimeout(()=>controller.abort(),300000);
   const update=(fn:(m:Message)=>Message)=>setStore(s=>({...s,conversations:s.conversations.map(c=>c.id===id?{...c,messages:c.messages.map(m=>m.id===answerId?fn(m):m)}:c)}));
   const handle=(event:StreamEvent)=>{
    if(event.type==="delta")update(m=>({...m,content:m.content+(event.text||"")}));
    if(event.type==="summary")update(m=>({...m,summary:(m.summary||"")+(event.text||"")}));
    if(event.type==="warning"&&event.text!=="offline-auth")setNotice(t.error+" "+t.offline);
-   if(event.type==="done"){setProvider(event.provider||"");update(m=>({...m,meta:`${event.provider} · ${event.model} · ${((event.latencyMs||0)/1000).toFixed(1)}s · ≈${event.tokens} tokens`}));}
+   if(event.type==="done"){setProvider(event.provider||"");setLastModel(event.model||"rules + tools");update(m=>({...m,meta:`${event.provider} · ${event.model} · ${((event.latencyMs||0)/1000).toFixed(1)}s · ≈${event.tokens} tokens`}));}
+  };
+  const reset=()=>update(m=>({...m,content:"",summary:undefined,meta:undefined}));
+  const rules=()=>{
+   reset();const local=fallback(content,lang,chosen,facts);
+   if(chosen==="logic")handle({type:"summary",text:local.summary});
+   handle({type:"delta",text:local.answer});handle({type:"done",provider:local.tool?"tool":"offline",model:local.tool||"rules + tools",latencyMs:Date.now()-now,tokens:Math.ceil(local.answer.length/4)});
   };
   try{
-   if(!navigator.onLine){const local=fallback(content,lang,chosen,facts);if(chosen==="logic")handle({type:"summary",text:local.summary});handle({type:"delta",text:local.answer});handle({type:"done",provider:"offline",model:"browser rules",latencyMs:Date.now()-now,tokens:Math.ceil(local.answer.length/4)});}
-   else{
-    const response=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json","x-access-token":token},signal:controller.signal,body:JSON.stringify({message:content,mode:chosen,language:responseLang,uiLanguage:language,facts,history:previous.slice(-12).map(m=>({role:m.role,content:m.content.slice(0,16000)}))})});
+   // Exact tools, fact writes and fact recall never need a model or a download.
+   if(runTool(content)||extracted||/помнишь|what do you remember|nə xatırlayırsan/iu.test(content)){rules();}
+   else await chooseSource(source,controller.signal,async()=>{
+    if(!navigator.onLine)throw Error("offline");
+    const response=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json","x-access-token":token},signal:controller.signal,body:JSON.stringify({handoff:true,message:content,mode:chosen,language:responseLang,uiLanguage:language,facts,history:previous.slice(-12).map(m=>({role:m.role,content:m.content.slice(0,16000)}))})});
     if(!response.ok||!response.body)throw Error("request");
-    for await(const data of parseSSE(response.body))handle(JSON.parse(data));
-   }
-  }catch(error){if(error instanceof Error&&error.name==="AbortError"){update(m=>({...m,content:m.content||t.cancelled,meta:t.cancelled}));}else{setNotice(t.error);const local=fallback(content,lang,chosen,facts);update(m=>({...m,content:m.content||local.answer,summary:m.summary||(chosen==="logic"?local.summary:undefined),meta:t.offline}));}}
-  finally{setBusy(false);setStatus("");abort.current=null;input.current?.focus();}
+    const events:StreamEvent[]=[];
+    for await(const data of parseSSE(response.body)){const event:StreamEvent=JSON.parse(data);events.push(event);if(event.type!=="done"||!event.provider?.startsWith("offline"))handle(event);}
+    return events;
+   },async()=>{
+    reset();setStatus(sourceText.loading);
+    // Keep a compact context for the browser model's 4096-token window.
+    const messages=[{role:"system" as const,content:systemPrompt(lang,chosen,facts.slice(-4))},...previous.slice(-2).map(m=>({role:m.role,content:m.content.slice(0,250)})),{role:"user" as const,content:content.slice(0,1600)}];
+    let size=0;
+    try{
+     for await(const delta of browserReply(messages,setModelProgress,controller.signal)){size+=delta.length;handle({type:"delta",text:delta});setStatus(t.working);}
+     if(!size)throw Error("Empty response");
+     setCacheState(sourceText.cached);
+     handle({type:"done",provider:"WebLLM",model:BROWSER_MODEL,latencyMs:Date.now()-now,tokens:Math.ceil(size/4)});
+    }catch(error){if(!controller.signal.aborted)setNotice(sourceText.unavailable);throw error;}
+   },rules);
+  }catch(error){if(controller.signal.aborted||(error instanceof Error&&error.name==="AbortError")){update(m=>({...m,content:m.content||t.cancelled,meta:t.cancelled}));}else{setNotice(t.error);rules();}}
+  finally{clearTimeout(deadline);setModelProgress(null);setBusy(false);setStatus("");abort.current=null;input.current?.focus();}
  }
+ async function prepareModel(){
+  if(busy||preparing)return;const controller=new AbortController();modelAbort.current=controller;setPreparing(true);setNotice("");
+  try{await loadBrowserModel(setModelProgress,controller.signal);setCacheState(sourceText.cached);}catch{if(!controller.signal.aborted)setNotice(sourceText.unavailable);}
+  finally{setPreparing(false);setModelProgress(null);modelAbort.current=null;}
+ }
+ useEffect(()=>{if(dialog==="settings")void browserCached().then(cached=>setCacheState(cached?sourceText.cached:sourceText.empty)).catch(()=>setCacheState(sourceText.empty));},[dialog,sourceText.cached,sourceText.empty]);
  function exportData(){const url=URL.createObjectURL(new Blob([JSON.stringify(store,null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="nura-memory.json";a.click();URL.revokeObjectURL(url);}
  async function importData(file:File|undefined){if(!file)return;try{if(file.size>5_000_000)throw Error();const data=storeSchema.parse(JSON.parse(await file.text()));setStore(data);setActive(data.conversations[0]?.id||"");setNotice(t.saved);}catch{setNotice(t.importError);}}
  async function cloud(restore=false){try{const adapter=new CloudMemory(token);if(restore){const data=await adapter.load();if(data){setStore(data);setActive(data.conversations[0]?.id||"");}}else await adapter.save(store);setNotice(t.saved);}catch{setNotice(t.cloudNote);}}
@@ -86,7 +125,9 @@ export default function Assistant(){
    </div>
   </aside>
   <main className="workspace" inert={narrow&&sidebar}>
-   <header className="topbar"><div className="header-left"><button className="icon-btn mobile-menu" aria-label={t.menu} aria-expanded={sidebar} aria-controls="conversation-sidebar" onClick={()=>setSidebar(true)}><Menu size={20}/></button><span className="workspace-name">Nura <ChevronDown size={14}/></span><span className="top-divider"/><span className="muted top-mode">{t[mode]}</span></div><div className="header-right"><span className="status-badge"><Zap size={13}/>{provider&&provider!=="offline"?provider:t.offline}</span><select className="ui-language" aria-label={t.interface} value={language} onChange={e=>setLanguage(e.target.value as Language)}><option value="ru">RU</option><option value="az">AZ</option><option value="en">EN</option></select><button className="icon-btn" aria-label={t.theme} onClick={()=>setDark(!dark)}>{dark?<Sun size={17}/>:<Moon size={17}/>}</button></div></header>
+   <header className="topbar"><div className="header-left"><button className="icon-btn mobile-menu" aria-label={t.menu} aria-expanded={sidebar} aria-controls="conversation-sidebar" onClick={()=>setSidebar(true)}><Menu size={20}/></button><span className="workspace-name">Nura <ChevronDown size={14}/></span><span className="top-divider"/><span className="muted top-mode">{t[mode]}</span></div><div className="header-right"><span className="status-badge"><Zap size={13}/>{provider&&provider!=="offline"?provider:limitedLabel[language]}</span><select className="ui-language" aria-label={t.interface} value={language} onChange={e=>setLanguage(e.target.value as Language)}><option value="ru">RU</option><option value="az">AZ</option><option value="en">EN</option></select><button className="icon-btn" aria-label={t.theme} onClick={()=>setDark(!dark)}>{dark?<Sun size={17}/>:<Moon size={17}/>}</button></div></header>
+   <div className="source-strip"><span>{sourceText.label}: <strong>{sourceText[source]}</strong></span><button className="btn" aria-pressed={terminal} onClick={()=>setTerminal(!terminal)}>{sourceText.terminal}</button></div>
+   {terminal&&<Terminal language={language} mode={mode} source={source} model={lastModel} facts={store.facts} disabled={busy||preparing} onMode={setMode} onSource={setSource} onLang={setLanguage} onExport={exportData}/>}
    <div className={`conversation-area ${current?.messages.length?"has-messages":""}`}>
     {!current?.messages.length?<section className="welcome">
      <div className="eyebrow"><span className="tiny-star">✦</span> NURA INTELLIGENCE <span className="eyebrow-version">V2</span></div>
@@ -98,11 +139,12 @@ export default function Assistant(){
     </section>:<div className="messages">{current.messages.map(m=><article key={m.id} className={`message ${m.role}`}><div className={`message-avatar ${m.role==="assistant"?"nura-avatar":""}`}>{m.role==="assistant"?"N":"A"}</div><div className="message-body"><div className="message-author">{m.role==="assistant"?"Nura":t.today}{m.role==="assistant"&&<span className="ai-tag">AI</span>}</div>{m.summary&&<details className="reasoning"><summary><Brain size={14}/>{t.summary}<ChevronDown size={14}/></summary><p className="reasoning-label">{t.summaryNote}</p><Markdown text={m.summary} language={language}/></details>}<Markdown text={m.content|| (busy?"…":"")} language={language}/>{m.meta&&<div className="message-meta">{m.meta}<button className="icon-btn" aria-label={t.copy} onClick={()=>navigator.clipboard.writeText(m.content).then(()=>setNotice(t.copied)).catch(()=>{})}><Check size={13}/></button></div>}</div></article>)}<div ref={bottom}/></div>}
    </div>
    <footer className="composer-zone">
+    {modelProgress&&!dialog&&<div className="model-progress" role="status"><strong>{sourceText.loading} · {Math.round(modelProgress.progress*100)}%</strong><progress aria-label={sourceText.loading} max={1} value={modelProgress.progress}/><small>{modelProgress.text}</small><button className="btn" onClick={()=>{abort.current?.abort();modelAbort.current?.abort();}}>{t.stop}</button></div>}
     {notice&&<div className="notice" role="status">{notice}<button className="icon-btn" aria-label={t.close} onClick={()=>setNotice("")}><X size={14}/></button></div>}
     <div className="composer">
      <div className="mode-tabs" role="group" aria-label={t.settings}>{modes.map(item=><button key={item.key} aria-pressed={mode===item.key} className={mode===item.key?"selected":""} onClick={()=>setMode(item.key)} disabled={busy}><item.icon size={15}/><span>{t[item.key]}</span></button>)}</div>
      <div className="input-wrap"><div className="ghost-input" aria-hidden="true"><span>{text}</span><span className="ghost-completion">{text&&!busy?suggestion.completion:""}</span></div><textarea ref={input} aria-label={t.placeholder} placeholder={t.placeholder} value={text} maxLength={8000} rows={2} onChange={e=>setText(e.target.value)} onKeyDown={e=>{if(e.nativeEvent.isComposing)return;if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();void send();}if((e.key==="Tab"||(e.key==="ArrowRight"&&e.currentTarget.selectionStart===text.length&&e.currentTarget.selectionEnd===text.length))&&text&&suggestion.completion){e.preventDefault();complete();}}}/></div>
-     <div className="composer-toolbar"><div className="language-select"><Languages size={15}/><select aria-label={t.language} value={responseLang} onChange={e=>setResponseLang(e.target.value as Language|"auto")}><option value="auto">{t.auto}</option><option value="ru">Русский</option><option value="az">Azərbaycan</option><option value="en">English</option></select></div><span className="composer-hint">{status||t.hint}</span><button className="send-btn" disabled={!busy&&(!text.trim()||!loaded)} aria-label={busy?t.stop:t.send} onClick={()=>busy?abort.current?.abort():void send()}>{busy?<Square size={16}/>:<ArrowUp size={19}/>}</button></div>
+     <div className="composer-toolbar"><div className="language-select"><Languages size={15}/><select aria-label={t.language} value={responseLang} onChange={e=>setResponseLang(e.target.value as Language|"auto")}><option value="auto">{t.auto}</option><option value="ru">Русский</option><option value="az">Azərbaycan</option><option value="en">English</option></select></div><span className="composer-hint">{status||t.hint}</span><button className="send-btn" disabled={preparing||(!busy&&(!text.trim()||!loaded))} aria-label={busy?t.stop:t.send} onClick={()=>busy?abort.current?.abort():void send()}>{busy?<Square size={16}/>:<ArrowUp size={19}/>}</button></div>
     </div>
     {text&&!busy&&<div className="suggestions" aria-label={t.suggestions}><span>{t.word}</span>{suggestion.words.slice(0,3).map(w=><button key={w} onClick={()=>complete(w)}>{w}</button>)}{suggestion.letter&&<><span>{t.letter}</span><button onClick={()=>complete(undefined,true)}>+{suggestion.letter}</button></>}</div>}
     <div className="composer-note"><span>{t.note}</span><span className="powered"><Sparkles size={11}/> Nura 2.0</span></div>
@@ -110,7 +152,11 @@ export default function Assistant(){
   </main>
   {dialog&&<div className="modal-backdrop" onClick={()=>setDialog(null)}><div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="modal-title" className="modal" onClick={e=>e.stopPropagation()}><div className="modal-header"><h2 id="modal-title">{dialog==="memory"?t.memory:t.settings}</h2><button className="icon-btn" aria-label={t.close} onClick={()=>setDialog(null)}><X size={20}/></button></div>
    {dialog==="memory"?<><p className="muted">{t.localNote}</p><h3>{t.facts} <span className="muted">{store.facts.length}/100</span></h3><div className="fact-add"><input aria-label={t.factPlaceholder} placeholder={t.factPlaceholder} value={fact} maxLength={500} onChange={e=>setFact(e.target.value)}/><button className="btn primary" disabled={!fact.trim()||store.facts.length>=100||busy} onClick={()=>{setStore(s=>({...s,facts:[...new Set([...s.facts,fact.trim()])].slice(-100)}));setFact("");setNotice(t.factSaved);}}>{t.add}</button></div><ul className="facts">{store.facts.length?store.facts.map((f,i)=><li key={i}>{f}<button className="icon-btn" disabled={busy} aria-label={t.remove} onClick={()=>setStore(s=>({...s,facts:s.facts.filter((_,idx)=>idx!==i)}))}><Trash2 size={14}/></button></li>):<p className="muted">{t.noFacts}</p>}</ul><div className="modal-actions"><button className="btn" onClick={exportData}><Download size={15}/>{t.export}</button><button className="btn" disabled={busy} onClick={()=>importInput.current?.click()}><Upload size={15}/>{t.import}</button></div><input type="file" accept=".json,application/json" ref={importInput} hidden onChange={e=>{void importData(e.target.files?.[0]);e.target.value="";}}/><button className="btn danger" disabled={busy} onClick={()=>{if(confirm(t.confirm)){setStore(emptyStore());setActive("");setNotice(t.saved);}}}>{t.clear}</button></>:<>
-    <label className="field-label" htmlFor="server-token">{t.password}</label><input id="server-token" type="password" value={token} autoComplete="off" onChange={e=>setToken(e.target.value)}/><p className="muted">{t.passwordNote}</p><button className="btn primary" onClick={()=>{try{sessionStorage.setItem("nura-token",token);setNotice(t.saved);}catch{setNotice(t.storageError);}setDialog(null);}}>{t.save}</button><hr/><h3>{t.cloud}</h3><p className="muted">{t.cloudNote}</p><div className="modal-actions"><button className="btn" disabled={busy||!token} onClick={()=>cloud()}>{t.backup}</button><button className="btn" disabled={busy||!token} onClick={()=>{if(confirm(t.import+"?"))void cloud(true);}}>{t.restore}</button></div><p className="muted">{t.model}</p>
+    <label className="field-label" htmlFor="model-source">{sourceText.label}</label><select id="model-source" disabled={busy||preparing} value={source} onChange={e=>setSource(e.target.value as Source)}><option value="auto">{sourceText.auto}</option><option value="server">{sourceText.server}</option><option value="browser">{sourceText.browser}</option></select>
+    <p className="muted">{sourceText.note}</p><p className="muted">{BROWSER_MODEL} · {cacheState||sourceText.empty}</p>
+    {modelProgress&&<div className="model-progress" role="status"><strong>{sourceText.loading} · {Math.round(modelProgress.progress*100)}%</strong><progress aria-label={sourceText.loading} max={1} value={modelProgress.progress}/><small>{modelProgress.text}</small><button className="btn" onClick={()=>{abort.current?.abort();modelAbort.current?.abort();}}>{t.stop}</button></div>}
+    <div className="modal-actions"><button className="btn" disabled={busy||preparing} onClick={()=>void prepareModel()}>{sourceText.load}</button><button className="btn" disabled={busy||preparing} onClick={()=>void clearBrowserModel().then(()=>setCacheState(sourceText.empty)).catch(()=>setNotice(t.error))}>{sourceText.clear}</button></div>
+    <hr/><label className="field-label" htmlFor="server-token">{t.password}</label><input id="server-token" type="password" value={token} autoComplete="off" onChange={e=>setToken(e.target.value)}/><p className="muted">{t.passwordNote}</p><button className="btn primary" onClick={()=>{try{sessionStorage.setItem("nura-token",token);setNotice(t.saved);}catch{setNotice(t.storageError);}setDialog(null);}}>{t.save}</button><hr/><h3>{t.cloud}</h3><p className="muted">{t.cloudNote}</p><div className="modal-actions"><button className="btn" disabled={busy||!token} onClick={()=>cloud()}>{t.backup}</button><button className="btn" disabled={busy||!token} onClick={()=>{if(confirm(t.import+"?"))void cloud(true);}}>{t.restore}</button></div><p className="muted">{lastModel}</p>
    </>}
   </div></div>}
  </div>;
