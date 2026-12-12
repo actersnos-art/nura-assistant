@@ -1,5 +1,7 @@
 # Nura 2 — личный ИИ для Vercel
 
+Обучаемая локальная база, Markov/n-gram генератор, команды и ограничения: [TEACHABLE.md](TEACHABLE.md).
+
 Next.js App Router + TypeScript. Четыре режима, русский / Azərbaycan / English,
 LLM-streaming, точные инструменты, подсказки при вводе и память в вашем браузере.
 **Работает без LLM-ключа:** WebLLM / Qwen 1.5B в браузере с WebGPU, иначе честные ограниченные правила.

@@ -3,13 +3,14 @@ import {useState} from "react";
 import {parseCommand,terminalCalc,terminalHelp} from "@/lib/terminal";
 import type {Language,Mode} from "@/lib/types";
 import type {Source} from "@/lib/llm/source";
-interface Props {language:Language;mode:Mode;source:Source;model:string;facts:string[];summary?:string;disabled:boolean;onMode:(m:Mode)=>void;onSource:(s:Source)=>void;onLang:(l:Language)=>void;onExport:()=>void;}
+interface Props {language:Language;mode:Mode;source:Source;model:string;facts:string[];summary?:string;disabled:boolean;onMode:(m:Mode)=>void;onSource:(s:Source)=>void;onLang:(l:Language)=>void;onExport:()=>void;onTeach:(line:string)=>string;}
 export default function Terminal(p:Props){
  const [line,setLine]=useState(""),[lines,setLines]=useState<string[]>([terminalHelp]);
  function run(){
   if(!line.trim()||p.disabled)return;
   const {command,args}=parseCommand(line);let result="";
   switch(command){
+   case "/teach":case "/learn":result=p.onTeach(line);break;
    case "/help":result=terminalHelp;break;
    case "/mode":if(["chat","logic","create","translate"].includes(args)){p.onMode(args as Mode);result=args;}else result=p.mode;break;
    case "/source":if(["auto","server","browser"].includes(args)){p.onSource(args as Source);result=args;}else result=p.source;break;

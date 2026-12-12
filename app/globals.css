@@ -21,3 +21,20 @@
 .terminal input{flex:1;min-width:0;background:transparent;color:inherit;border:0;font:inherit;padding:8px}
 .terminal input:focus-visible{outline:1px solid #b5b5b5}
 @media(max-width:800px){.source-strip{padding:8px 16px}.terminal{margin:8px 16px 0;padding:12px}.terminal-title{flex-direction:column;gap:0}.terminal-log{max-height:120px}}
+
+/* Learning extends existing neutral controls; no second UI kit. */
+.learning-panel textarea {width:100%;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);resize:vertical;font:inherit}
+.learning-panel .field-label {margin-top:16px}
+.check-field {display:flex;gap:8px;align-items:center;margin:16px 0}
+.check-field input {width:auto}
+.knowledge-list {list-style:none;padding:0;margin:16px 0}
+.knowledge-list li {padding:16px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.knowledge-list small {display:block;color:var(--muted);margin-top:4px}
+.feedback-actions {display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.feedback-actions .btn {font-size:12px;padding:4px 8px}
+.feedback-actions [aria-pressed=true] {border-color:var(--ink)}
+.source-strip {flex-wrap:wrap;gap:8px}
+
+.modal .check-field input[type=checkbox] {width:auto;flex-shrink:0}
+.learning-panel select {max-width:100%}
+.learning-panel .btn {height:auto;min-height:36px;white-space:normal}

@@ -1,6 +1,9 @@
 import type {WebWorkerMLCEngine} from "@mlc-ai/web-llm";
 import type {LLMMessage} from "./providers";
 export const BROWSER_MODEL="Qwen2.5-1.5B-Instruct-q4f16_1-MLC";
+export const BROWSER_MODELS=[BROWSER_MODEL,"Qwen2.5-3B-Instruct-q4f16_1-MLC"] as const;
+let selectedModel:string=BROWSER_MODEL;
+export function selectBrowserModel(id:string){if(!BROWSER_MODELS.includes(id as typeof BROWSER_MODELS[number]))throw Error("Unknown browser model");if(id!==selectedModel){worker?.terminate();worker=null;engine=null;selectedModel=id;}}
 export interface ModelProgress {progress:number;text:string;}
 let engine:WebWorkerMLCEngine|null=null,worker:Worker|null=null;
 export async function loadBrowserModel(progress:(p:ModelProgress)=>void,signal:AbortSignal){
@@ -23,10 +26,10 @@ export async function loadBrowserModel(progress:(p:ModelProgress)=>void,signal:A
  const stop=()=>{worker?.terminate();worker=null;engine=null;rejectAbort(new DOMException("Stopped","AbortError"));};
  signal.addEventListener("abort",stop,{once:true});
  try{
-  engine=await Promise.race([CreateWebWorkerMLCEngine(worker,BROWSER_MODEL,{
+  engine=await Promise.race([CreateWebWorkerMLCEngine(worker,selectedModel,{
    initProgressCallback:p=>progress({progress:Math.max(0,Math.min(1,p.progress)),text:p.text}),
   },{context_window_size:4096}),cancelled]);
-  progress({progress:1,text:BROWSER_MODEL});return engine;
+  progress({progress:1,text:selectedModel});return engine;
  }catch(error){worker?.terminate();worker=null;engine=null;throw error;}
  finally{signal.removeEventListener("abort",stop);}
 }
@@ -44,9 +47,9 @@ export async function* browserReply(messages:LLMMessage[],progress:(p:ModelProgr
   if(signal.aborted)throw new DOMException("Stopped","AbortError");
  }finally{signal.removeEventListener("abort",stop);}
 }
-export async function browserCached(){const {hasModelInCache}=await import("@mlc-ai/web-llm");return hasModelInCache(BROWSER_MODEL);}
+export async function browserCached(){const {hasModelInCache}=await import("@mlc-ai/web-llm");return hasModelInCache(selectedModel);}
 export async function clearBrowserModel(){
  worker?.terminate();worker=null;engine=null;
  const {deleteModelAllInfoInCache}=await import("@mlc-ai/web-llm");
- await deleteModelAllInfoInCache(BROWSER_MODEL);
+ await deleteModelAllInfoInCache(selectedModel);
 }

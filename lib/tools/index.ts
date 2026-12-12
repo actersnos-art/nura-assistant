@@ -1,3 +1,4 @@
+import {extendedTool} from "./extended";
 import Decimal from "decimal.js";
 Decimal.set({precision:40, rounding:Decimal.ROUND_HALF_UP});
 // Recursive descent, no eval / Function. Decimal arithmetic avoids 0.1+0.2 errors.
@@ -30,8 +31,10 @@ const units:Record<string,[string,string]> = {
   ms:["time","0.001"],s:["time","1"],min:["time","60"],h:["time","3600"],day:["time","86400"],
   ml:["volume","0.001"],l:["volume","1"],
 };
-export interface ToolResult {name:"math"|"convert"|"datetime"|"json"; result:string;}
+export interface ToolResult {name:"math"|"convert"|"datetime"|"json"|"equation"|"percent"|"dates"|"encoding"|"stats"; result:string;}
 export function runTool(text:string,now=new Date()):ToolResult|null {
+  const extra=extendedTool(text);if(extra)return extra;
+  text=text.replace(/^(?:объясни|explain)\s*:\s*/iu,"");
   const math=calculate(text); if(math!==null)return {name:"math",result:math};
   const match=text.trim().match(/^(?:convert\s+|переведи\s+|çevir\s+)?(-?\d+(?:[.,]\d+)?)\s*([a-z]+)\s*(?:to|in|в|->|→)\s*([a-z]+)$/iu);
   if(match){

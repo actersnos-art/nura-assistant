@@ -5,7 +5,7 @@ import {systemPrompt} from "@/lib/llm/prompts";
 import {fallback,limitedLabel} from "@/lib/llm/fallback";
 import {parseCommand,terminalCalc} from "@/lib/terminal";
 import {POST} from "@/app/api/chat/route";
-import {browserReply,loadBrowserModel,clearBrowserModel,BROWSER_MODEL} from "@/lib/llm/browser";
+import {browserReply,loadBrowserModel,clearBrowserModel,BROWSER_MODEL,BROWSER_MODELS,selectBrowserModel,browserCached} from "@/lib/llm/browser";
 const done=[{type:"done" as const,provider:"groq"}];
 const gpu=()=>vi.stubGlobal("navigator",{gpu:{requestAdapter:vi.fn().mockResolvedValue({})}});
 const mock=vi.hoisted(()=>({create:vi.fn(),interrupt:vi.fn(),stream:vi.fn(),terminate:vi.fn()}));
@@ -14,7 +14,7 @@ vi.mock("@mlc-ai/web-llm",()=>({
  hasModelInCache:vi.fn().mockResolvedValue(true),
  deleteModelAllInfoInCache:vi.fn(),
 }));
-afterEach(async()=>{await clearBrowserModel();vi.unstubAllGlobals();vi.unstubAllEnvs();vi.clearAllMocks();});
+afterEach(async()=>{await clearBrowserModel();selectBrowserModel(BROWSER_MODEL);vi.unstubAllGlobals();vi.unstubAllEnvs();vi.clearAllMocks();});
 describe("source fallback",()=>{
  it("prefers server",async()=>{const server=vi.fn().mockResolvedValue(done),browser=vi.fn(),rules=vi.fn();expect(await chooseSource("auto",new AbortController().signal,server,browser,rules)).toEqual(done);expect(browser).not.toHaveBeenCalled();expect(rules).not.toHaveBeenCalled();});
  it("hands unavailable server to browser",async()=>{const browser=vi.fn(),rules=vi.fn();await chooseSource("auto",new AbortController().signal,async()=>[{type:"done",provider:"offline"}],browser,rules);expect(browser).toHaveBeenCalledOnce();expect(rules).not.toHaveBeenCalled();});
@@ -63,4 +63,22 @@ describe("quality and terminal",()=>{
   vi.stubEnv("LLM_PROVIDER","offline");const body=await(await POST(new Request("http://localhost/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({message:"hello",handoff:true})}))).text();
   expect(body).toContain('"provider":"offline"');expect(body).not.toContain('"type":"delta"');
  });
+});
+
+describe("browser model selection",()=>{
+ it("loads selected 3B, resets the engine on switch and scopes cache operations",async()=>{
+  gpu();vi.stubGlobal("Worker",class {terminate=mock.terminate;});
+  mock.create.mockResolvedValue({chat:{completions:{create:mock.stream}},interruptGenerate:mock.interrupt});
+  selectBrowserModel(BROWSER_MODELS[1]);
+  await loadBrowserModel(vi.fn(),new AbortController().signal);
+  expect(mock.create.mock.calls.at(-1)?.[1]).toBe(BROWSER_MODELS[1]);
+  const api=await import("@mlc-ai/web-llm");await browserCached();
+  expect(api.hasModelInCache).toHaveBeenLastCalledWith(BROWSER_MODELS[1]);
+  await clearBrowserModel();expect(api.deleteModelAllInfoInCache).toHaveBeenLastCalledWith(BROWSER_MODELS[1]);
+  await loadBrowserModel(vi.fn(),new AbortController().signal);
+  selectBrowserModel(BROWSER_MODEL);expect(mock.terminate).toHaveBeenCalled();
+  await loadBrowserModel(vi.fn(),new AbortController().signal);
+  expect(mock.create.mock.calls.at(-1)?.[1]).toBe(BROWSER_MODEL);
+ });
+ it("rejects arbitrary model identifiers",()=>expect(()=>selectBrowserModel("untrusted")).toThrow("Unknown"));
 });

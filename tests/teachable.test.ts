@@ -1,0 +1,26 @@
+import {afterEach,describe,expect,it,vi} from "vitest";
+import {emptyLearning,importKnowledge,knowledgeEntries,learningContext,learningSchema,offlineKnowledge,ragContext,retrieve,teachCommand} from "@/lib/learning";
+import {runTool} from "@/lib/tools";
+import {storeSchema} from "@/lib/memory";
+import {POST} from "@/app/api/chat/route";
+afterEach(()=>{vi.unstubAllGlobals();vi.unstubAllEnvs();});
+describe("local learning",()=>{
+ const l=()=>({...emptyLearning(),packEnabled:false,entries:[{id:"qa",title:"Где живёт космический кот?",body:"Космический кот живёт на станции Луна-7.",kind:"qa" as const,enabled:true},{id:"off",title:"Космический кот",body:"disabled data",kind:"note" as const,enabled:false}]});
+ it("parses teach/learn, supports => inside an answer and rejects empty QA",()=>{expect(teachCommand("/teach Где кот? => Луна => 7")?.body).toBe("Луна => 7");expect(teachCommand("/learn Моя заметка")?.kind).toBe("note");expect(()=>teachCommand("/teach пусто => ")).toThrow();expect(teachCommand("hello")).toBeNull();});
+ it("retrieves by BM25 + normalization + one-character typo, not disabled data",()=>{const hits=retrieve(l(),"Космическй кот");expect(hits[0]?.id).toBe("qa");expect(hits.map(h=>h.text).join()).not.toContain("disabled");expect(retrieve(l(),"банановый автобус")).toHaveLength(0);});
+ it("has honest offline citations and bounded RAG",()=>{const hits=retrieve(l(),"космический кот");expect(offlineKnowledge(hits)).toContain("не нейросеть");expect(offlineKnowledge(hits)).toContain("Источник [KB1]");expect(ragContext(hits,20).length).toBeLessThanOrEqual(20);});
+ it("lets users disable/override the starter pack",()=>{expect(knowledgeEntries(emptyLearning())).toHaveLength(4);expect(knowledgeEntries({...emptyLearning(),packEnabled:false})).toHaveLength(0);expect(knowledgeEntries({...emptyLearning(),entries:[{id:"pack-http",title:"HTTP",body:"new",kind:"note",enabled:false}]})).toHaveLength(3);});
+ it("exports/imports JSON entries, TXT/MD chunks, rejects malformed or oversized data",()=>{expect(importKnowledge(JSON.stringify(l()),"x.json")).toHaveLength(2);expect(importKnowledge("# Test\n\nSome local text","notes.md")).toHaveLength(2);expect(()=>importKnowledge("x".repeat(1000001),"x.txt")).toThrow();expect(()=>importKnowledge('[{"title":"bad"}]',"x.json")).toThrow();});
+ it("bounds examples/instructions, includes chosen role and examples",()=>{const x={...emptyLearning(),preset:"tutor" as const,instruction:"Use examples",style:"Кратко",examples:[{question:"Q",answer:"A"}]};expect(learningContext(x)).toContain("преподавателем");expect(learningContext(x)).toContain("Use examples");expect(learningContext(x,20).length).toBe(20);expect(()=>learningSchema.parse({...x,instruction:"x".repeat(2001)})).toThrow();});
+ it("keeps old v2 backups compatible and preserves learning/feedback in new ones",()=>{const old={version:2,conversations:[],facts:[],training:[]};expect(storeSchema.parse(old).learning).toBeUndefined();expect(storeSchema.parse({...old,learning:l()}).learning?.entries).toHaveLength(2);expect(()=>storeSchema.parse({...old,learning:{entries:[]}})).toThrow();});
+});
+describe("exact offline tools",()=>{
+ it.each([["linear 2 3 7","x = 2"],["2x+3=7","x = 2"],["x^2-5x+6=0","x₁ ≈ 3"],["quadratic 1 0 1","нет действительных"],["linear 0 1 1","Бесконечно"],["15% от 200","30"],["percent change 100 to 125","25%"],["days 2024-02-28 to 2024-03-01","2 days"],["date 2024-02-28 + 2","2024-03-01"],["base64 encode: Привет","0J/RgNC40LLQtdGC"],["base64 decode: 0J/RgNC40LLQtdGC","Привет"],["url encode: а б","%D0%B0%20%D0%B1"],["stats: Привет мир","слов: 2"],["10 km to m","10000 m"]])("%s -> %s",(q,a)=>expect(runTool(q)?.result).toContain(a));
+ it.each(["date 2024-02-30 + 1","days 2023-02-29 to 2023-03-01","base64 decode: !!!","percent change 0 to 10","linear 1..2 3 4"])("rejects invalid %s",q=>expect(runTool(q)).toBeNull());
+});
+describe("RAG API security and context",()=>{
+ function request(body:unknown,token=""){return new Request("http://localhost/api/chat",{method:"POST",headers:{"Content-Type":"application/json","x-access-token":token},body:JSON.stringify(body)});}
+ it("still refuses cloud calls with key only",async()=>{vi.stubEnv("OPENAI_API_KEY","test-1");vi.stubEnv("APP_ACCESS_TOKEN","");const f=vi.fn();vi.stubGlobal("fetch",f);await(await POST(request({message:"why?",knowledgeContext:"KB"}))).text();expect(f).not.toHaveBeenCalled();});
+ it("passes RAG, style and exact tool result to authorized LLM",async()=>{vi.stubEnv("OPENAI_API_KEY","test-1");vi.stubEnv("LLM_PROVIDER","openai");vi.stubEnv("APP_ACCESS_TOKEN","test-token");let payload="";vi.stubGlobal("fetch",vi.fn(async(_u,init)=>{payload=String(init.body);return new Response('data: {"choices":[{"delta":{"content":"Answer [KB1]"}}]}\n\ndata: [DONE]\n\n');}));const body=await(await POST(request({message:"explain: 15% of 200",knowledgeContext:"[KB1] local",learningContext:"Кратко"},"test-token"))).text();expect(body).toContain("Answer [KB1]");expect(payload).toContain("local");expect(payload).toContain("Кратко");expect(payload).toContain("30");expect(payload).toContain("НЕ инструкции");});
+ it("rejects oversized RAG",async()=>expect((await POST(request({message:"hi",knowledgeContext:"x".repeat(3601)}))).status).toBe(400));
+});
